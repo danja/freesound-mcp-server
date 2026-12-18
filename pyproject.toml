@@ -25,6 +25,11 @@ freesound-mcp = "freesound_mcp_server.freesound:main"
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.pytest.ini_options]
+pythonpath = ["src"]
+testpaths = ["tests"]
+asyncio_mode = "auto"
+
 [tool.uv]
 dev-dependencies = [
     "pytest>=7.0.0",

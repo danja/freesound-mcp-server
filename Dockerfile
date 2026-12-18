@@ -39,6 +39,9 @@ FROM python:3.10-slim-bookworm
 
 WORKDIR /app
 
+# ffmpeg turns fetched previews into WAV files (fetch_sound)
+RUN apt-get update && apt-get install -y --no-install-recommends ffmpeg && rm -rf /var/lib/apt/lists/*
+
 # copy application from the builder
 COPY --from=builder --chown=app:app /app /app
 

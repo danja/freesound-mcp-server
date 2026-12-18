@@ -68,6 +68,9 @@ Add the following configuration to your Claude Desktop config file:
 }
 ```
 
+`fetch_sound` writes into the container's own filesystem, so mount the folders it should write to
+at the same path (add `"-v", "/home/you/songs:/home/you/songs"` to `args`).
+
 ### Local Installation
 
 If you prefer not to use Docker, you can install and run the server locally using Python and uv.
@@ -90,9 +93,20 @@ cd freesound-mcp-server
 uv sync
 ```
 
-3. Set your API key:
+3. Set your API key, either in the environment or in a `.env` file in the repository root
+   (git ignores it; the server finds it wherever it is started from):
 ```bash
-export FREESOUND_API_KEY=your_api_key_here
+echo "FREESOUND_API_KEY=your_api_key_here" > .env
+```
+
+4. Install `ffmpeg` if `fetch_sound` should write WAV files (`sudo apt install ffmpeg`).
+
+#### Claude Code Configuration
+
+With the key in `.env`, nothing secret goes into the Claude configuration:
+
+```bash
+claude mcp add --scope user freesound -- uv --directory /path/to/freesound-mcp-server run freesound-mcp
 ```
 
 #### Claude Desktop Configuration
@@ -130,44 +144,52 @@ Once configured, you can interact with the Freesound MCP Server through your AI 
 
 ### search_sounds
 
-Search for audio files on Freesound.org using natural language queries.
+Search Freesound. Only sounds a released track can use are returned unless you ask for more:
+the default licences are CC0 and CC BY (credit needed).
 
 **Parameters:**
-- `query` (string, required): Search terms for audio content
-- `max_results` (integer, optional): Number of results to return (1-30, default: 10)
+- `query` (string, required): search terms, e.g. `"rain on tin roof"`
+- `max_results` (integer): 1-50, default 10
+- `licenses` (list): any of `"cc0"`, `"by"`, `"by-nc"` (non-commercial), `"sampling+"`; default `["cc0", "by"]`
+- `min_duration`, `max_duration` (number): length bounds in seconds
+- `tags` (list): tags every result must have
+- `sort` (string): `score` (default), `duration_desc`, `duration_asc`, `created_desc`, `created_asc`,
+  `downloads_desc`, `downloads_asc`, `rating_desc`, `rating_asc`
+- `with_analysis` (boolean): add Freesound's analysis: `bpm`, `note_name`, `note_midi`, `tonality`
+  (such as `"C minor"`), `loudness` (LUFS), `loopable`, `single_event`, with their confidences
+- `filter` (string): extra Freesound filter text, e.g. `"bpm:[118 TO 122]"`, `"note_name:A"`,
+  `"loopable:true"`, `"single_event:true"`
 
-**Returns:**
-- Audio file metadata including:
-  - File name and description
-  - Duration and file format
-  - Tags and categories
-  - License information
-  - Preview URLs (high and low quality)
-  - Uploader information
-  - Direct links to Freesound.org pages
+**Returns:** for each sound its name, length, tags, licence (name, URL, whether credit is needed
+and whether commercial use is allowed), a ready-made attribution line, uploader, page and preview URLs.
 
-## Transport Options
+### get_sound
 
-The server supports multiple transport methods for different deployment scenarios:
+`sound_id` (integer): one sound's details, licence, attribution line and analysis.
 
-### Stdio Transport (Default)
-Used for local integration with Claude Desktop and other MCP clients:
-```bash
-uv run freesound-mcp
-# python -m freesound_mcp.server --transport stdio
-```
-<!-- 
-### HTTP Transport
-For web integration or custom deployments:
-```bash
-python -m freesound_mcp.server --transport http --port 8000
-```
+### fetch_sound
 
-### Streamable HTTP Transport
-For advanced streaming scenarios:
-```bash
-python -m freesound_mcp.server --transport streamable-http --port 8000
-``` -->
+Downloads a sound's high-quality preview (Ogg, about 192 kbps) into a folder and records its credit.
+
+- `sound_id` (integer, required)
+- `directory` (string, required): absolute path, created if missing; normally a song's `samples/` folder
+- `name` (string): short name for the file, default the sound's name; the file is `<name>-<id>.wav`
+- `licenses` (list): as for `search_sounds`; a sound under any other licence is refused
+- `sample_rate` (integer): default 48000
+- `keep_preview` (boolean): keep the Ogg beside the WAV
+
+With `ffmpeg` installed the preview is converted to a 16-bit PCM WAV, the plain format that Valis
+and the Downspout samplers (Mosaic, Campione) load, and the conversion is bit-exact, so fetching
+again gives the same file. Without ffmpeg the Ogg is kept (Valis can load it; Mosaic cannot).
+
+Each fetch writes the sound's credit beside it as `<name>-<id>.json`. Its first keys (`id`, `name`,
+`author`, `license`, `page`, `file`, `kind`) are the record [Valis](https://github.com/danja/valis)'s
+own `freesound_download` writes, so files fetched by either read alike. After them come the licence
+name and URL, whether credit is needed and commercial use allowed, the attribution line, the file's
+`sha256` and the analysis. The reply also has a Valis snippet,
+`val:file "samples/<file>" ; val:sha256 "<hash>"`.
+
+The full-quality original needs OAuth2 and is not fetched.
 
 ## Development
 
@@ -175,13 +197,13 @@ python -m freesound_mcp.server --transport streamable-http --port 8000
 
 ```bash
 # Clone the repository
-git clone https://github.com/yourname/freesound-mcp-server.git
+git clone https://github.com/danja/freesound-mcp-server.git
 cd freesound-mcp-server
 
 # Install dependencies
 uv sync
 
-# Run tests
+# Run tests (a mock Freesound: no network or key needed)
 uv run pytest
 
 # Build Docker image
@@ -197,6 +219,10 @@ npx @modelcontextprotocol/inspector uv run freesound-mcp
 ```
 
 ## Licensing and Attribution
+
+The Freesound API is free for non-commercial use only; commercial use of the API needs an
+agreement with Freesound. Sounds keep their own licences: CC0 needs nothing, CC BY needs a credit,
+CC BY-NC allows no commercial use. `fetch_sound` writes the credit for you in a `.json` beside each file.
 
 This MCP server respects Freesound.org's terms of service and API usage guidelines. All audio content retrieved through this server:
 
@@ -226,7 +252,7 @@ The server includes comprehensive error handling for common scenarios:
 For advanced users, additional configuration options are available through command-line arguments:
 
 ```bash
-python -m freesound_mcp.server --help
+uv run freesound-mcp --help
 ```
 
 ## License
